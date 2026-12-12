@@ -1,8 +1,7 @@
 
-# BOT V3 - Testa todas as formas de assinatura até acertar
-# Motivo do erro anterior: a Shopee calcula a assinatura em cima do texto EXATO enviado.
-# Qualquer espaço/aspas diferente já dá "Invalid Signature".
-# Esse código testa 5 formatos e usa o primeiro que funcionar.
+# BOT V4 - ANTI-REPETICAO
+# Corrige: antes sempre pegava sortType=2, page=1, top 5 -> repetia os mesmos.
+# Agora: pagina aleatoria 1-10, sortType aleatorio, escolhe entre 50, e salva historico em posted.json pra nao repetir.
 
 import os, time, hashlib, json, random, asyncio, requests
 from telegram import Bot
@@ -12,75 +11,63 @@ CHAT_ID = os.getenv("CHAT_ID", "").strip()
 APPID = os.getenv("SHOPEE_APPID", "").strip()
 SECRET = os.getenv("SHOPEE_SECRET", "").strip()
 API_URL = "https://open-api.affiliate.shopee.com.br/graphql"
+HIST_FILE = "posted.json"
 
-QUERY = """query { productOfferV2(listType: 0, sortType: 2, page: 1, limit: 50) { nodes { itemId shopId productName imageUrl priceMin priceMax shopName productLink offerLink commissionRate sales ratingStar priceDiscountRate commission price } } }"""
+def carregar_historico():
+    try:
+        with open(HIST_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return set(str(x) for x in data)
+    except:
+        return set()
 
-def tentar(payload_str, nome_variante):
+def salvar_historico(hist):
+    try:
+        with open(HIST_FILE, "w", encoding="utf-8") as f:
+            json.dump(sorted(list(hist))[-500:], f)  # guarda ultimos 500
+    except Exception as e:
+        print(f"Erro salvar historico: {e}")
+
+def tentar(payload_str):
     timestamp = int(time.time())
     base = f"{APPID}{timestamp}{payload_str}{SECRET}"
     sign = hashlib.sha256(base.encode()).hexdigest()
     headers = {"Content-Type": "application/json", "Authorization": f"SHA256 Credential={APPID}, Timestamp={timestamp}, Signature={sign}"}
-    print(f"Tentando {nome_variante}...")
     try:
         resp = requests.post(API_URL, headers=headers, data=payload_str, timeout=30)
-        print(f"  Status: {resp.status_code} - {resp.text[:300]}")
         data = resp.json()
         if "errors" not in data and data.get("data", {}).get("productOfferV2"):
-            print(f"  FUNCIONOU! Variante: {nome_variante}")
             return data["data"]["productOfferV2"]["nodes"]
+        print(f"Tentativa falhou: {resp.text[:300]}")
         return None
     except Exception as e:
-        print(f"  Erro: {e}")
+        print(f"Erro API: {e}")
         return None
 
 def buscar_ofertas():
-    print(f"APPID usado: {APPID[:4]}... (tamanho {len(APPID)}) SECRET tamanho {len(SECRET)}")
-    # Variante 1: JSON compacto sem espaços (o que estávamos usando)
-    p1 = json.dumps({"query": QUERY}, separators=(',', ':'))
-    r = tentar(p1, "1-JSON-compacto")
-    if r is not None: return r
-    # Variante 2: JSON com espaços padrão do Python
-    p2 = json.dumps({"query": QUERY})
-    r = tentar(p2, "2-JSON-com-espacos")
-    if r is not None: return r
-    # Variante 3: representação Python do dict (aspas simples) - formato dos exemplos da Shopee
-    p3_dict = {"query": QUERY}
-    p3_str = str(p3_dict)  # {'query': '...'}
-    # Para enviar, ainda manda JSON, mas assina com o str(dict)
-    # Aqui tentamos assinar com str(dict) mas enviar JSON compacto
+    # VARIA A CADA HORA
+    pagina = random.randint(1, 10)
+    sort = random.choice([0, 1, 2, 5])  # 0=relevancia, 1=mais vendidos, 2=desconto, 5=novidades
+    print(f"Buscando: pagina={pagina} sortType={sort}")
+    query = f"query {{ productOfferV2(listType: 0, sortType: {sort}, page: {pagina}, limit: 50) {{ nodes {{ itemId shopId productName imageUrl priceMin priceMax shopName productLink offerLink commissionRate sales ratingStar priceDiscountRate commission price }} }} }}"
+    # Variante 1 - JSON compacto
+    p1 = json.dumps({"query": query}, separators=(',', ':'))
+    r = tentar(p1)
+    if r is not None:
+        return r
+    # Variante 2 - str(dict) na assinatura mas envia JSON compacto
+    p_str = str({"query": query})
     timestamp = int(time.time())
-    base = f"{APPID}{timestamp}{p3_str}{SECRET}"
+    base = f"{APPID}{timestamp}{p_str}{SECRET}"
     sign = hashlib.sha256(base.encode()).hexdigest()
     headers = {"Content-Type": "application/json", "Authorization": f"SHA256 Credential={APPID}, Timestamp={timestamp}, Signature={sign}"}
-    print("Tentando 3-str(dict)-assinatura...")
     try:
         resp = requests.post(API_URL, headers=headers, data=p1, timeout=30)
-        print(f"  Status: {resp.status_code} - {resp.text[:300]}")
         data = resp.json()
         if "errors" not in data and data.get("data", {}).get("productOfferV2"):
-            print("  FUNCIONOU! Variante: 3-str(dict)")
             return data["data"]["productOfferV2"]["nodes"]
     except Exception as e:
-        print(f"  Erro: {e}")
-    # Variante 4: só a query, sem JSON
-    r = tentar(QUERY, "4-so-query")
-    if r is not None: return r
-    # Variante 5: sem payload na assinatura (formato antigo)
-    timestamp = int(time.time())
-    base = f"{APPID}{timestamp}{SECRET}"
-    sign = hashlib.sha256(base.encode()).hexdigest()
-    headers = {"Content-Type": "application/json", "Authorization": f"SHA256 Credential={APPID}, Timestamp={timestamp}, Signature={sign}"}
-    print("Tentando 5-sem-payload...")
-    try:
-        resp = requests.post(API_URL, headers=headers, data=p1, timeout=30)
-        print(f"  Status: {resp.status_code} - {resp.text[:300]}")
-        data = resp.json()
-        if "errors" not in data and data.get("data", {}).get("productOfferV2"):
-            print("  FUNCIONOU! Variante: 5-sem-payload")
-            return data["data"]["productOfferV2"]["nodes"]
-    except Exception as e:
-        print(f"  Erro: {e}")
-    print("Nenhuma variante funcionou - confere se SHOPEE_APPID e SHOPEE_SECRET no GitHub estão iguais ao painel da Shopee, sem espaço no começo/fim")
+        print(f"Erro variante 2: {e}")
     return []
 
 def montar_mensagem(p):
@@ -97,26 +84,36 @@ def montar_mensagem(p):
 
 async def rodar():
     bot = Bot(token=TOKEN)
+    hist = carregar_historico()
+    print(f"Historico: {len(hist)} produtos ja postados")
     produtos = buscar_ofertas()
     if not produtos:
-        print("API não retornou produtos")
+        print("API nao retornou produtos")
         return
-    bons = []
+    # Filtra ja postados + com vendas e link
+    novos = []
     for p in produtos:
+        iid = str(p.get("itemId"))
+        if iid in hist:
+            continue
         try:
-            if int(p.get("sales") or 0) > 50 and p.get("offerLink"):
-                bons.append(p)
+            if int(p.get("sales") or 0) > 30 and p.get("offerLink"):
+                novos.append(p)
         except:
             continue
-    print(f"Produtos filtrados: {len(bons)} de {len(produtos)}")
-    if not bons:
-        print("Nenhum produto passou no filtro")
-        return
-    bons.sort(key=lambda x: int(x.get("sales") or 0), reverse=True)
-    escolhido = random.choice(bons[:5])
+    print(f"Novos disponiveis: {len(novos)} de {len(produtos)}")
+    # Se todos ja foram postados, limpa historico e usa todos de novo
+    if not novos:
+        print("Todos ja postados, limpando historico e usando lista cheia")
+        hist = set()
+        novos = [p for p in produtos if p.get("offerLink")]
+        if not novos:
+            print("Nenhum produto com link")
+            return
+    escolhido = random.choice(novos)
     texto = montar_mensagem(escolhido)
     foto = escolhido.get("imageUrl")
-    print(f"Postando: {escolhido.get('productName')}")
+    print(f"Postando NOVO: {escolhido.get('productName')} id={escolhido.get('itemId')}")
     if foto:
         try:
             await bot.send_photo(chat_id=CHAT_ID, photo=foto, caption=texto)
@@ -125,7 +122,10 @@ async def rodar():
             await bot.send_message(chat_id=CHAT_ID, text=texto)
     else:
         await bot.send_message(chat_id=CHAT_ID, text=texto)
-    print("Postado com sucesso!")
+    # Salva no historico
+    hist.add(str(escolhido.get("itemId")))
+    salvar_historico(hist)
+    print("Postado com sucesso e salvo no historico!")
 
 if __name__ == "__main__":
     asyncio.run(rodar())
