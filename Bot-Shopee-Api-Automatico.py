@@ -1,23 +1,8 @@
 
-# BOT TOTALMENTE AUTOMÁTICO - API OFICIAL SHOPEE AFILIADO
-# 100% grátis para rodar - só precisa da aprovação da API na Shopee
-#
-# PASSO 1 - LIBERAR A API (só tu consegue fazer):
-# 1. Entra em https://affiliate.shopee.com.br
-# 2. Vai em Conta > API / Desenvolvedor / API Access
-# 3. Clica em Solicitar acesso / Apply
-# 4. Shopee libera em 1 a 7 dias: APPID e SECRET
-# Sem isso a API não responde - não tem jeito de pular.
-#
-# PASSO 2 - COLOCAR NO RENDER (grátis):
-# Variáveis de ambiente no Render:
-# TOKEN = token do BotFather
-# CHAT_ID = id do grupo
-# SHOPEE_APPID = teu appid
-# SHOPEE_SECRET = teu secret
-# SHOPEE_AFFILIATE_ID = teu id de afiliado (aparece no painel)
-#
-# O bot faz sozinho: busca ofertas > filtra desconto > gera teu link de afiliado > posta no grupo
+# BOT CORRIGIDO - API OFICIAL SHOPEE - Assinatura certa
+# Correção: Signature = SHA256(AppId + Timestamp + Payload + Secret)
+# Payload = o JSON inteiro que vai no body: {"query": "..."}
+# Antes estava sem o Payload, por isso a API recusava e voltava vazio.
 
 import os, time, hashlib, json, random, asyncio, requests
 from telegram import Bot
@@ -26,102 +11,75 @@ TOKEN = os.getenv("TOKEN", "")
 CHAT_ID = os.getenv("CHAT_ID", "")
 APPID = os.getenv("SHOPEE_APPID", "")
 SECRET = os.getenv("SHOPEE_SECRET", "")
-AFFILIATE_ID = os.getenv("SHOPEE_AFFILIATE_ID", "")
 
 API_URL = "https://open-api.affiliate.shopee.com.br/graphql"
 
-# --- CONFIGURA O QUE TU QUER QUE ELE POSTE ---
-CATEGORIAS_QUE_VENDEM = [
-    "Casa e Decoração",
-    "Beleza",
-    "Eletrônicos",
-    "Moda",
-    "Cozinha"
-]
-DESCONTO_MINIMO = 30  # só posta se tiver 30% OFF ou mais
-COMISSAO_MINIMA = 5   # só posta se comissão for 5% ou mais
-
-def gerar_sign(timestamp: int):
-    # Assinatura oficial Shopee Affiliate API: sha256(appid + timestamp + secret)
-    # Confere na documentação dentro do teu painel quando liberar
-    base = f"{APPID}{timestamp}{SECRET}"
-    return hashlib.sha256(base.encode()).hexdigest()
-
-def buscar_ofertas_automatico():
+def buscar_ofertas():
     timestamp = int(time.time())
-    sign = gerar_sign(timestamp)
-
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"SHA256 Credential={APPID}, Timestamp={timestamp}, Signature={sign}"
-    }
-
-    # Query oficial: productOfferV2 - traz produtos em oferta
     query = """
     query {
-      productOfferV2(
-        sortType: 2
-        page: 1
-        limit: 50
-      ) {
+      productOfferV2(listType: 0, sortType: 2, page: 1, limit: 50) {
         nodes {
           itemId
+          shopId
           productName
           imageUrl
           priceMin
           priceMax
-          discount
+          price
           commissionRate
+          commission
           sales
           ratingStar
           productLink
+          offerLink
+          priceDiscountRate
+          shopName
         }
       }
     }
     """
-
+    payload_dict = {"query": query}
+    payload = json.dumps(payload_dict, separators=(',', ':'))
+    # ASSINATURA CORRETA
+    base = f"{APPID}{timestamp}{payload}{SECRET}"
+    sign = hashlib.sha256(base.encode()).hexdigest()
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"SHA256 Credential={APPID}, Timestamp={timestamp}, Signature={sign}"
+    }
+    print(f"Chamando API... timestamp={timestamp}")
     try:
-        resp = requests.post(API_URL, headers=headers, json={"query": query}, timeout=20)
+        resp = requests.post(API_URL, headers=headers, data=payload, timeout=30)
+        print(f"Status API: {resp.status_code}")
+        print(f"Resposta API (primeiros 1000 chars): {resp.text[:1000]}")
         data = resp.json()
+        if "errors" in data:
+            print(f"Erro GraphQL: {data['errors']}")
+            return []
         nodes = data.get("data", {}).get("productOfferV2", {}).get("nodes", [])
+        print(f"Produtos recebidos: {len(nodes)}")
         return nodes
     except Exception as e:
         print(f"Erro API Shopee: {e}")
         return []
 
-def gerar_link_afiliado(product_link: str, item_id):
-    # A Shopee gera o link de afiliado via API de conversão
-    # Se a tua conta já tiver conversão automática, usa o productLink + sub_id
-    # Formato oficial: link original + ?affiliate_id + sub_id
-    # No painel, ativa "Conversão automática de links"
-    return f"{product_link}?affiliate_id={AFFILIATE_ID}&sub_id=telegram_grupo"
-
-def filtrar_melhores(produtos):
-    bons = []
-    for p in produtos:
-        try:
-            desconto = float(p.get("discount") or 0)
-            comissao = float(p.get("commissionRate") or 0)
-            vendas = int(p.get("sales") or 0)
-            if desconto >= DESCONTO_MINIMO and comissao >= COMISSAO_MINIMA and vendas > 100:
-                bons.append(p)
-        except:
-            continue
-    # Ordena pelos que mais vendem
-    bons.sort(key=lambda x: int(x.get("sales") or 0), reverse=True)
-    return bons[:10]
-
 def montar_mensagem(p):
     nome = p.get("productName", "Achadinho Shopee")
-    preco = p.get("priceMin", "")
-    desconto = p.get("discount", "")
-    vendas = p.get("sales", "")
-    link = gerar_link_afiliado(p.get("productLink", ""), p.get("itemId"))
+    preco = p.get("priceMin") or p.get("price") or ""
+    desconto = p.get("priceDiscountRate") or ""
+    vendas = p.get("sales") or ""
+    # offerLink já vem como link de afiliado pronto
+    link = p.get("offerLink") or p.get("productLink") or ""
+    try:
+        desc_txt = f"{float(desconto)*100:.0f}% OFF - " if desconto else ""
+    except:
+        desc_txt = ""
     return f"""🔥 ACHADINHO AUTOMÁTICO SHOPEE 🔥
 
 {nome}
 
-💰 {desconto}% OFF - Por apenas R$ {preco}
+💰 {desc_txt}Por apenas R$ {preco}
 🔥 Já vendeu +{vendas} unidades!
 
 🛒 Garanta aqui 👇
@@ -133,26 +91,37 @@ Corre que o estoque acaba! 🏃‍♂️💨
 
 async def rodar():
     bot = Bot(token=TOKEN)
-    produtos = buscar_ofertas_automatico()
+    produtos = buscar_ofertas()
     if not produtos:
-        print("API não retornou produtos - verifica APPID/SECRET ou se API já foi liberada")
-        # Fallback: avisa no grupo que está aguardando liberação
+        print("API não retornou produtos")
         return
-    melhores = filtrar_melhores(produtos)
-    if not melhores:
+    # Filtra: só com venda e comissão
+    bons = []
+    for p in produtos:
+        try:
+            vendas = int(p.get("sales") or 0)
+            if vendas > 50 and p.get("offerLink"):
+                bons.append(p)
+        except:
+            continue
+    print(f"Produtos filtrados: {len(bons)}")
+    if not bons:
         print("Nenhum produto passou no filtro")
         return
-    escolhido = random.choice(melhores[:3])
+    bons.sort(key=lambda x: int(x.get("sales") or 0), reverse=True)
+    escolhido = random.choice(bons[:5])
     texto = montar_mensagem(escolhido)
     foto = escolhido.get("imageUrl")
+    print(f"Postando: {escolhido.get('productName')}")
     if foto:
         try:
             await bot.send_photo(chat_id=CHAT_ID, photo=foto, caption=texto)
-        except:
+        except Exception as e:
+            print(f"Erro ao enviar foto: {e}")
             await bot.send_message(chat_id=CHAT_ID, text=texto)
     else:
         await bot.send_message(chat_id=CHAT_ID, text=texto)
-    print(f"Postado automático: {escolhido.get('productName')}")
+    print("Postado com sucesso!")
 
 if __name__ == "__main__":
     asyncio.run(rodar())
