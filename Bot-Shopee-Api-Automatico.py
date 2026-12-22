@@ -46,8 +46,8 @@ def tentar(payload_str):
 
 def buscar_ofertas():
     # VARIA A CADA HORA
-    pagina = random.randint(1, 10)
-    sort = random.choice([0, 1, 2, 5])  # 0=relevancia, 1=mais vendidos, 2=desconto, 5=novidades
+   pagina = random.randint(1, 3)
+    sort = 2  # 2 = maior desconto / oferta relampago
     print(f"Buscando: pagina={pagina} sortType={sort}")
     query = f"query {{ productOfferV2(listType: 0, sortType: {sort}, page: {pagina}, limit: 50) {{ nodes {{ itemId shopId productName imageUrl priceMin priceMax shopName productLink offerLink commissionRate sales ratingStar priceDiscountRate commission price }} }} }}"
     # Variante 1 - JSON compacto
@@ -97,7 +97,7 @@ async def rodar():
         if iid in hist:
             continue
         try:
-            if int(p.get("sales") or 0) > 30 and p.get("offerLink"):
+                 if int(p.get("sales") or 0) > 30 and float(p.get("priceDiscountRate") or 0) >= 0.40 and p.get("offerLink"):
                 novos.append(p)
         except:
             continue
@@ -106,7 +106,7 @@ async def rodar():
     if not novos:
         print("Todos ja postados, limpando historico e usando lista cheia")
         hist = set()
-        novos = [p for p in produtos if p.get("offerLink")]
+       novos = [p for p in produtos if p.get("offerLink") and float(p.get("priceDiscountRate") or 0) >= 0.40]
         if not novos:
             print("Nenhum produto com link")
             return
