@@ -96,8 +96,8 @@ async def rodar():
         iid = str(p.get("itemId"))
         if iid in hist:
             continue
-        try:
-                 if int(p.get("sales") or 0) > 30 and float(p.get("priceDiscountRate") or 0) >= 0.40 and p.get("offerLink"):
+       try:
+            if int(p.get("sales") or 0) > 30 and float(p.get("priceDiscountRate") or 0) >= 0.40 and p.get("offerLink"):
                 novos.append(p)
         except:
             continue
