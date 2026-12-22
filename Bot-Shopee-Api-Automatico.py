@@ -103,7 +103,7 @@ async def rodar():
     if not novos:
         print("Todos ja postados, limpando historico e usando lista cheia")
         hist = set()
-       novos = [p for p in produtos if p.get("offerLink") and float(p.get("priceDiscountRate") or 0) >= 0.40]
+        novos = [p for p in produtos if p.get("offerLink") and float(p.get("priceDiscountRate") or 0) >= 0.40]
         if not novos:
             print("Nenhum produto com link")
             return
