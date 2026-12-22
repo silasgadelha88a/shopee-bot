@@ -96,11 +96,8 @@ async def rodar():
         iid = str(p.get("itemId"))
         if iid in hist:
             continue
-       try:
-            if int(p.get("sales") or 0) > 30 and float(p.get("priceDiscountRate") or 0) >= 0.40 and p.get("offerLink"):
-                novos.append(p)
-        except:
-            continue
+        if int(p.get("sales") or 0) > 30 and float(p.get("priceDiscountRate") or 0) >= 0.40 and p.get("offerLink"):
+            novos.append(p)
     print(f"Novos disponiveis: {len(novos)} de {len(produtos)}")
     # Se todos ja foram postados, limpa historico e usa todos de novo
     if not novos:
