@@ -46,7 +46,7 @@ def tentar(payload_str):
 
 def buscar_ofertas():
     # VARIA A CADA HORA
-   pagina = random.randint(1, 3)
+    pagina = random.randint(1, 3)
     sort = 2  # 2 = maior desconto / oferta relampago
     print(f"Buscando: pagina={pagina} sortType={sort}")
     query = f"query {{ productOfferV2(listType: 0, sortType: {sort}, page: {pagina}, limit: 50) {{ nodes {{ itemId shopId productName imageUrl priceMin priceMax shopName productLink offerLink commissionRate sales ratingStar priceDiscountRate commission price }} }} }}"
